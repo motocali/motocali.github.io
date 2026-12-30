@@ -100,6 +100,34 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:8px 6px;b
     </div>
 
     <div class="card">
+      <h2>🗺️ Tarifas y mapa (OpenStreetMap)</h2>
+      <div id="resumenTarifas" class="mute"></div>
+      <details style="margin-top:12px"><summary style="cursor:pointer;font-weight:700">⚙️ Configurar precios, horarios y centro del mapa</summary>
+        <form id="fTarifas">
+          <div class="grid">
+            <div><label>Tarifa mínima ($)</label><input name="tarifaMinima" inputmode="decimal" placeholder="0.50"></div>
+            <div><label>Km incluidos en mínima</label><input name="kmMinimos" inputmode="decimal" placeholder="2.0"></div>
+            <div><label>Precio por km extra ($)</label><input name="precioKm" inputmode="decimal" placeholder="0.30"></div>
+            <div><label>Extra encomienda ($)</label><input name="recargoEncomienda" inputmode="decimal" placeholder="0.25"></div>
+            <div><label>Extra compra ($)</label><input name="recargoCompra" inputmode="decimal" placeholder="0.50"></div>
+            <div><label>Redondeo ($)</label><input name="redondeo" inputmode="decimal" placeholder="0.25"></div>
+            <div><label>Hora inicio día (0–23)</label><input name="horaDia" inputmode="numeric" placeholder="6"></div>
+            <div><label>Hora inicio noche (0–23)</label><input name="horaNoche" inputmode="numeric" placeholder="19"></div>
+            <div><label>Recargo noche (%)</label><input name="recargoNochePct" inputmode="decimal" placeholder="30"></div>
+            <div><label>Hora inicio madrugada (0–23)</label><input name="horaMadrugada" inputmode="numeric" placeholder="23"></div>
+            <div><label>Recargo madrugada (%)</label><input name="recargoMadrugadaPct" inputmode="decimal" placeholder="60"></div>
+            <div><label>Mínimo madrugada ($)</label><input name="minimaMadrugada" inputmode="decimal" placeholder="1.00"></div>
+            <div><label>Recargo especial / lluvia (%)</label><input name="recargoEspecialPct" inputmode="decimal" placeholder="0"></div>
+            <div><label>Centro mapa (Lat)</label><input name="centroLat" inputmode="decimal" placeholder="10.1295"></div>
+            <div><label>Centro mapa (Lng)</label><input name="centroLng" inputmode="decimal" placeholder="-67.9510"></div>
+          </div>
+          <div id="previewTarifas" class="mute" style="margin-top:10px;padding:10px;border-radius:10px;background:var(--bg)"></div>
+          <button class="btn" style="margin-top:12px">Guardar tarifas</button>
+        </form>
+      </details>
+    </div>
+
+    <div class="card">
       <h2>🏍️ Choferes <span class="mute" id="nCh"></span></h2>
       <div id="choferes"></div>
     </div>
@@ -180,17 +208,59 @@ function pintar() {
   $('#sols').innerHTML = datos.solicitudes.length ? datos.solicitudes.map(s => `<tr>
     <td>${new Date(s.fecha).toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</td>
     <td>${esc(s.cliente)}<div class="mute">${esc(s.telefono)}</div></td>
-    <td>${esc(s.desde)} → ${esc(s.hasta)}<div class="mute">${esc(s.tipo)}${s.lat ? ` · <a target="_blank" href="https://maps.google.com/?q=${s.lat},${s.lng}">📍 mapa</a>` : ''}</div></td>
+    <td>${esc(s.desde)} → ${esc(s.hasta)}<div class="mute">${esc(s.tipo)}${s.km ? ` · 📏 ${num(s.km, 1)} km` : ''}${s.lat ? ` · <a target="_blank" href="https://maps.google.com/?q=${s.lat},${s.lng}">📍 origen</a>` : ''}${s.destLat ? ` · <a target="_blank" href="https://maps.google.com/?q=${s.destLat},${s.destLng}">🏁 destino</a>` : ''}</div></td>
     <td><span class="pill ${s.estado}">${esc(s.estado)}</span></td>
     <td>${esc(s.choferNombre || '—')}</td>
-    <td>${s.precioUsd ? '$' + num(s.precioUsd) + (s.precioBs ? `<div class="mute">Bs ${num(s.precioBs)}</div>` : '') : '—'}${s.ofertaUsd ? `<div class="mute">ofreció $${num(s.ofertaUsd)}</div>` : ''}</td>
+    <td>${s.precioUsd ? '$' + num(s.precioUsd) + (s.precioBs ? `<div class="mute">Bs ${num(s.precioBs)}</div>` : '') : '—'}${s.ofertaUsd ? `<div class="mute">ofreció $${num(s.ofertaUsd)}</div>` : ''}${s.precioSugerido ? `<div class="mute">sug. $${num(s.precioSugerido)}</div>` : ''}</td>
     <td>${s.metodoPago === 'pagomovil' ? '📱 P. Móvil' : '💵 Efectivo'}
       <div class="mute">${{ pendiente: '', enviado: '🧾 enviado', confirmado: '✅ confirmado' }[s.pagoEstado] || ''}</div>
       ${s.tieneComprobante ? `<button class="btn sm ghost" data-vercomp="${esc(s.id)}">Ver</button>` : ''}</td>
     <td>${s.calificacion ? `<span style="color:#f5a623">${'★'.repeat(s.calificacion)}</span><span class="mute">${'★'.repeat(5 - s.calificacion)}</span>${s.comentario ? `<div class="mute">“${esc(s.comentario)}”</div>` : ''}` : '<span class="mute">—</span>'}</td></tr>`).join('') : '<tr><td colspan="8" class="mute">Sin solicitudes todavía.</td></tr>';
   pintarTasa();
   pintarCobro();
+  pintarTarifas();
 }
+
+/* ----- Tarifas y mapa (OpenStreetMap) ----- */
+const CAMPOS_TARIFA = ['tarifaMinima', 'kmMinimos', 'precioKm', 'recargoEncomienda', 'recargoCompra', 'redondeo', 'horaDia', 'horaNoche', 'recargoNochePct', 'horaMadrugada', 'recargoMadrugadaPct', 'minimaMadrugada', 'recargoEspecialPct', 'centroLat', 'centroLng'];
+function leerFormTarifas() {
+  const f = $('#fTarifas'), o = {};
+  CAMPOS_TARIFA.forEach(k => { o[k] = Number(String(f[k].value || '').replace(',', '.')) || 0; });
+  return o;
+}
+function simTarifa(km, h, t) {
+  const enR = (x, a, b) => a === b ? false : (a < b ? x >= a && x < b : x >= a || x < b);
+  let base = (t.tarifaMinima || 0) + Math.max(0, km - (t.kmMinimos || 0)) * (t.precioKm || 0);
+  let pct = t.recargoEspecialPct || 0, minF = 0;
+  if (enR(h, t.horaMadrugada, t.horaDia)) { pct += t.recargoMadrugadaPct || 0; minF = t.minimaMadrugada || 0; }
+  else if (enR(h, t.horaNoche, t.horaMadrugada)) { pct += t.recargoNochePct || 0; }
+  let tot = Math.max(base * (1 + pct / 100), minF);
+  const paso = t.redondeo > 0 ? t.redondeo : 0.25;
+  return Math.max(t.tarifaMinima || 0, Math.round(tot / paso) * paso);
+}
+function pintarPreviewTarifas() {
+  const t = leerFormTarifas();
+  const hd = Math.round(t.horaDia) % 24, hn = Math.round(t.horaNoche) % 24, hm = Math.round(t.horaMadrugada) % 24;
+  $('#previewTarifas').innerHTML =
+    `<b>Vista previa (viaje):</b> ` +
+    `2 km → Día <b>$${num(simTarifa(2, hd, t))}</b> · Noche <b>$${num(simTarifa(2, hn, t))}</b> · Madrugada <b>$${num(simTarifa(2, hm, t))}</b><br>` +
+    `5 km → Día <b>$${num(simTarifa(5, hd, t))}</b> · Noche <b>$${num(simTarifa(5, hn, t))}</b> · Madrugada <b>$${num(simTarifa(5, hm, t))}</b>`;
+}
+function pintarTarifas() {
+  const t = datos.tarifas || {}, f = $('#fTarifas');
+  CAMPOS_TARIFA.forEach(k => { if (document.activeElement !== f[k]) f[k].value = t[k] ?? ''; });
+  $('#resumenTarifas').innerHTML =
+    `Mínima <b>$${num(t.tarifaMinima)}</b> (hasta ${num(t.kmMinimos, 1)} km) · Extra <b>$${num(t.precioKm)}/km</b> · ` +
+    `Noche desde ${t.horaNoche}h (<b>+${t.recargoNochePct}%</b>) · Madrugada ${t.horaMadrugada}h–${t.horaDia}h (<b>+${t.recargoMadrugadaPct}%</b>, mín <b>$${num(t.minimaMadrugada)}</b>)` +
+    (t.recargoEspecialPct ? ` · <b style="color:var(--acc)">Especial +${t.recargoEspecialPct}%</b>` : '');
+  pintarPreviewTarifas();
+}
+$('#fTarifas').addEventListener('input', pintarPreviewTarifas);
+$('#fTarifas').addEventListener('submit', async e => {
+  e.preventDefault(); const f = e.target;
+  const tarifas = Object.fromEntries(CAMPOS_TARIFA.map(k => [k, f[k].value]));
+  try { await call('adminGuardarTarifas', { clave, tarifas }); toast('Tarifas guardadas ✅'); cargar(); } catch (err) { toast(err.message || err); }
+});
 
 /* ----- Cobro a choferes ----- */
 function estadoCuenta(c) {

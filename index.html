@@ -5,6 +5,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pide tu moto</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
 :root{--bg:#f6f4ef;--card:#fff;--ink:#1d1b16;--mute:#6b665c;--line:#e7e2d8;--brand:#e85d04;--brand2:#ffb703;--ok:#1a7f45;--ok-bg:#ddf3e5;--busy:#9a6200;--busy-bg:#fdefd0;--off:#6b7078;--off-bg:#eceef1;--danger:#c53030}
 @media (prefers-color-scheme:dark){:root{--bg:#14130f;--card:#1f1d18;--ink:#f3efe6;--mute:#a9a397;--line:#36332b;--ok:#5fd18f;--ok-bg:#163a26;--busy:#f1b44c;--busy-bg:#3d2f12;--off:#a3a8b0;--off-bg:#2a2c30}}
@@ -66,6 +68,14 @@ textarea{resize:vertical;min-height:60px}
 .stars button.on{filter:none;opacity:1;transform:scale(1.08)}
 .califBox{margin-top:14px;border:2px solid var(--brand2);border-radius:14px;padding:12px}
 .seguro{margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--off-bg);font-size:13px;text-align:left}
+.osmBox{margin-top:12px;border:1px solid var(--line);border-radius:14px;padding:10px;background:var(--bg)}
+#mapa{height:240px;border-radius:12px;border:1px solid var(--line);margin-top:8px;z-index:1}
+.osmModes{display:flex;gap:6px;margin-bottom:8px}
+.osmModes button{flex:1;padding:8px 6px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-size:13px;font-weight:650;cursor:pointer}
+.osmModes button.on{border-color:var(--brand);background:var(--brand);color:#fff}
+.osmQuick{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.osmQuick button{padding:5px 9px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-size:12px;cursor:pointer}
+.estBox{margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--ok-bg);color:var(--ok);font-size:14px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
 </style>
 </head>
 <body>
@@ -99,12 +109,37 @@ textarea{resize:vertical;min-height:60px}
       <label><input type="radio" name="tipo" value="compra"><span>🛒 Compra</span></label>
     </div>
     <label>¿Desde dónde?</label>
-    <input name="desde" required maxlength="140" placeholder="Ej: Calle 3, casa azul frente a la bodega">
-    <button type="button" class="btn ghost block" id="gpsBtn" style="margin-top:8px">📍 Enviar mi ubicación exacta (recomendado)</button>
+    <input name="desde" required maxlength="140" placeholder="Ej: Urb. Calicanto, calle 3, casa azul">
+    <button type="button" class="btn ghost block" id="gpsBtn" style="margin-top:8px">📍 Usar mi ubicación GPS (origen)</button>
     <div id="gpsInfo" class="hide"></div>
     <input type="hidden" name="lat" id="lat"><input type="hidden" name="lng" id="lng">
+    <input type="hidden" name="destLat" id="destLat"><input type="hidden" name="destLng" id="destLng">
+    <input type="hidden" name="km" id="km">
     <label>¿Hacia dónde?</label>
-    <input name="hasta" required maxlength="140" placeholder="Ej: Terminal / Mercado / Sector X">
+    <input name="hasta" required maxlength="140" placeholder="Ej: Entrada Zona Industrial El Recreo">
+    <div class="osmBox">
+      <div class="row" style="justify-content:space-between;margin-bottom:6px">
+        <b style="font-size:13px">🗺️ Marca origen y destino para calcular el precio</b>
+        <button type="button" class="btn ghost sm hide" id="osmLimpiar" style="padding:4px 8px;font-size:12px">Limpiar</button>
+      </div>
+      <div class="osmModes">
+        <button type="button" id="modoOrig" class="on">🟢 Tocar Origen</button>
+        <button type="button" id="modoDest">🔴 Tocar Destino</button>
+      </div>
+      <div class="row" style="gap:6px">
+        <input id="osmBuscar" placeholder="Buscar sector (ej: Calicanto, El Recreo…)" style="padding:9px 10px;font-size:14px">
+        <button type="button" class="btn sm" id="osmBuscarBtn">Buscar</button>
+      </div>
+      <div class="osmQuick">
+        <span class="mute" style="align-self:center">Rápidos:</span>
+        <button type="button" data-q="10.11985,-67.95414" data-n="Urb. Calicanto">Calicanto</button>
+        <button type="button" data-q="10.13754,-67.95703" data-n="Entrada Z.I. El Recreo">Z.I. El Recreo</button>
+        <button type="button" data-q="10.14083,-67.93611" data-n="Flor Amarillo centro">Flor Amarillo</button>
+        <button type="button" data-q="10.16202,-68.00765" data-n="Centro de Valencia">Valencia Centro</button>
+      </div>
+      <div id="mapa"></div>
+      <div id="estimadoBox" class="hide"></div>
+    </div>
     <label>Referencia o nota (opcional)</label>
     <textarea name="referencia" maxlength="200" placeholder="Ej: voy con un bolso, casa de rejas negras"></textarea>
     <label>💰 ¿Cuánto ofreces? (en $, opcional)</label>
@@ -133,7 +168,14 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function call(a, d) { return callAPI(a, d); }
 const store = { get(k){ try { return JSON.parse(localStorage.getItem(k)); } catch(e){ return null; } }, set(k,v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} }, del(k){ try { localStorage.removeItem(k); } catch(e){} } };
-let CFG = { codigoPais: '58', nombre: 'MotoCali' };
+let CFG = {
+  codigoPais: '58', nombre: 'MotoCali',
+  tarifas: {
+    tarifaMinima: 0.5, kmMinimos: 2.0, precioKm: 0.3, recargoEncomienda: 0.25, recargoCompra: 0.5,
+    redondeo: 0.25, horaDia: 6, horaNoche: 19, recargoNochePct: 30, horaMadrugada: 23,
+    recargoMadrugadaPct: 60, minimaMadrugada: 1.0, recargoEspecialPct: 0, centroLat: 10.1295, centroLng: -67.9510
+  }
+};
 function wa(t) { t = String(t || '').replace(/\D/g, ''); if (!t) return ''; if (t[0] === '0') t = CFG.codigoPais + t.slice(1); else if (t.length <= 10) t = CFG.codigoPais + t; return t; }
 function waLink(tel, msg) { return 'https://wa.me/' + wa(tel) + '?text=' + encodeURIComponent(msg); }
 function hace(ms) { if (!ms) return ''; const m = Math.round((Date.now() - ms) / 60000); if (m < 1) return 'ahora'; if (m < 60) return 'hace ' + m + ' min'; const h = Math.round(m / 60); return h < 24 ? 'hace ' + h + ' h' : 'hace ' + Math.round(h / 24) + ' d'; }
@@ -195,7 +237,7 @@ $('#form').addEventListener('submit', async e => {
     store.set('mb_cliente', { cliente: f.cliente, telefono: f.telefono });
     actual = Object.assign({ id: r.id }, f);
     store.set('mb_solicitud', actual);
-    e.target.reset(); quitarGps(); rellenarCliente(); $('#oferta').dispatchEvent(new Event('input'));
+    e.target.reset(); limpiarMapa(); rellenarCliente(); $('#oferta').dispatchEvent(new Event('input'));
     seguir();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   } catch (err) { toast(err.message || err); }
@@ -220,27 +262,185 @@ $('#oferta').addEventListener('input', () => {
   $('#ofertaBs').textContent = v && t ? `= Bs ${num(v * t)} (tasa BCV ${num(t)}). El chofer puede aceptarla o proponerte otro precio.` : 'El chofer puede aceptar tu oferta o proponerte otro precio.';
 });
 
-/* ----- 📍 Ubicación exacta (GPS del teléfono) ----- */
+/* ----- 📍 Ubicación exacta (GPS) + 🗺️ OpenStreetMap (Leaflet + OSRM + Nominatim) ----- */
+let osmMap, mkOrig, mkDest, lineaRuta, modoPin = 'orig', ultimoKm = 0, ultimoMin = 0, ultimoSug = 0;
+function pinIcono(color, letra) {
+  return L.divIcon({
+    className: '',
+    html: `<div style="width:28px;height:28px;border-radius:50%;background:${color};color:#fff;font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.35)">${letra}</div>`,
+    iconSize: [28, 28], iconAnchor: [14, 14]
+  });
+}
+function iniciarMapa() {
+  if (osmMap || typeof L === 'undefined') return;
+  const t = CFG.tarifas || {};
+  osmMap = L.map('mapa', { zoomControl: true }).setView([t.centroLat || 10.1295, t.centroLng || -67.9510], 14);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(osmMap);
+  osmMap.on('click', e => ponerPin(modoPin, e.latlng.lat, e.latlng.lng, '', true));
+}
+function setModo(m) {
+  modoPin = m;
+  $('#modoOrig').classList.toggle('on', m === 'orig');
+  $('#modoDest').classList.toggle('on', m === 'dest');
+}
+$('#modoOrig').addEventListener('click', () => setModo('orig'));
+$('#modoDest').addEventListener('click', () => setModo('dest'));
+
+function distHav(a1, o1, a2, o2) {
+  const R = 6371, r = x => x * Math.PI / 180;
+  const dA = r(a2 - a1), dO = r(o2 - o1);
+  const k = Math.sin(dA / 2) ** 2 + Math.cos(r(a1)) * Math.cos(r(a2)) * Math.sin(dO / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(k), Math.sqrt(1 - k));
+}
+function enRangoH(h, ini, fin) { return ini === fin ? false : (ini < fin ? h >= ini && h < fin : h >= ini || h < fin); }
+function calcularEstimado(km) {
+  const t = CFG.tarifas || {}, tipo = ($('[name=tipo]:checked') || {}).value || 'viaje';
+  const h = new Date(Date.now() - 4 * 3600000).getUTCHours();
+  let tot = (t.tarifaMinima || 0.5) + Math.max(0, km - (t.kmMinimos || 0)) * (t.precioKm || 0);
+  if (tipo === 'compra') tot += (t.recargoCompra || 0);
+  else if (tipo === 'encomienda') tot += (t.recargoEncomienda || 0);
+  let franja = '☀️ Horario diurno', pct = t.recargoEspecialPct || 0, minF = 0;
+  if (enRangoH(h, t.horaMadrugada ?? 23, t.horaDia ?? 6)) {
+    pct += (t.recargoMadrugadaPct || 0); minF = t.minimaMadrugada || 0;
+    franja = `🌙 Madrugada${t.recargoMadrugadaPct ? ` (+${t.recargoMadrugadaPct}%)` : ''}`;
+  } else if (enRangoH(h, t.horaNoche ?? 19, t.horaMadrugada ?? 23)) {
+    pct += (t.recargoNochePct || 0);
+    franja = `🌆 Horario nocturno${t.recargoNochePct ? ` (+${t.recargoNochePct}%)` : ''}`;
+  }
+  if (t.recargoEspecialPct) franja += ` · ⚡ +${t.recargoEspecialPct}%`;
+  tot = Math.max(tot * (1 + pct / 100), minF);
+  const paso = t.redondeo > 0 ? t.redondeo : 0.25;
+  const usd = Math.max(t.tarifaMinima || 0.5, Math.round(tot / paso) * paso);
+  return { usd: Math.round(usd * 100) / 100, franja };
+}
+function pintarEstimado() {
+  const box = $('#estimadoBox');
+  if (!(ultimoKm > 0)) { box.className = 'hide'; return; }
+  const est = calcularEstimado(ultimoKm), tasa = tasaHoy();
+  ultimoSug = est.usd;
+  box.className = 'estBox';
+  box.innerHTML = `<div><b>📏 ${num(ultimoKm, 1)} km</b>${ultimoMin ? ` (~${Math.max(1, Math.round(ultimoMin))} min)` : ''} · ${est.franja}<br>
+    💡 Tarifa sugerida: <b>$${num(est.usd)}</b>${tasa ? ` <span style="opacity:.85">(Bs ${num(est.usd * tasa)})</span>` : ''}</div>
+    <button type="button" class="btn sm" id="usarSug" style="background:var(--ok);color:#fff">Usar $${num(est.usd)}</button>`;
+}
+$('#estimadoBox').addEventListener('click', e => {
+  if (e.target.id !== 'usarSug' || !(ultimoSug > 0)) return;
+  $('#oferta').value = String(ultimoSug).replace('.', ',');
+  $('#oferta').dispatchEvent(new Event('input'));
+  toast('Tarifa sugerida aplicada ✅');
+});
+document.querySelectorAll('[name=tipo]').forEach(r => r.addEventListener('change', pintarEstimado));
+
+async function actualizarRuta() {
+  const lat1 = Number($('#lat').value), lng1 = Number($('#lng').value);
+  const lat2 = Number($('#destLat').value), lng2 = Number($('#destLng').value);
+  if (lineaRuta && osmMap) { osmMap.removeLayer(lineaRuta); lineaRuta = null; }
+  if (!lat1 || !lng1 || !lat2 || !lng2) { ultimoKm = 0; ultimoMin = 0; $('#km').value = ''; pintarEstimado(); return; }
+  let km = Math.round(distHav(lat1, lng1, lat2, lng2) * 1.35 * 100) / 100, min = 0;
+  try {
+    const ctrl = new AbortController(), tm = setTimeout(() => ctrl.abort(), 4000);
+    const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${lng1},${lat1};${lng2},${lat2}?overview=full&geometries=geojson`, { signal: ctrl.signal });
+    clearTimeout(tm);
+    const j = await r.json();
+    if (j.routes && j.routes[0]) {
+      km = Math.round((j.routes[0].distance / 1000) * 100) / 100;
+      min = j.routes[0].duration / 60;
+      if (osmMap && j.routes[0].geometry && j.routes[0].geometry.coordinates) {
+        const pts = j.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
+        lineaRuta = L.polyline(pts, { color: '#e85d04', weight: 5, opacity: 0.85 }).addTo(osmMap);
+      }
+    }
+  } catch (e) {
+    if (osmMap) lineaRuta = L.polyline([[lat1, lng1], [lat2, lng2]], { color: '#e85d04', weight: 4, dashArray: '6,8' }).addTo(osmMap);
+  }
+  ultimoKm = Math.max(0.1, km); ultimoMin = min;
+  $('#km').value = ultimoKm.toFixed(2);
+  if (osmMap) osmMap.fitBounds(L.latLngBounds([[lat1, lng1], [lat2, lng2]]), { padding: [35, 35], maxZoom: 16 });
+  pintarEstimado();
+}
+
+function ponerPin(cual, lat, lng, etiqueta, autoSwitch) {
+  iniciarMapa();
+  const lt = Number(lat).toFixed(6), lg = Number(lng).toFixed(6);
+  $('#osmLimpiar').classList.remove('hide');
+  if (cual === 'orig') {
+    $('#lat').value = lt; $('#lng').value = lg;
+    if (etiqueta && !$('[name=desde]').value.trim()) $('[name=desde]').value = etiqueta;
+    else if (!$('[name=desde]').value.trim()) $('[name=desde]').value = 'Ubicación marcada en mapa';
+    if (osmMap) {
+      if (mkOrig) mkOrig.setLatLng([lt, lg]);
+      else {
+        mkOrig = L.marker([lt, lg], { icon: pinIcono('#1a7f45', 'A'), draggable: true }).addTo(osmMap);
+        mkOrig.on('dragend', () => { const p = mkOrig.getLatLng(); ponerPin('orig', p.lat, p.lng, '', false); });
+      }
+    }
+    if (autoSwitch && !$('#destLat').value) setModo('dest');
+  } else {
+    $('#destLat').value = lt; $('#destLng').value = lg;
+    if (etiqueta && !$('[name=hasta]').value.trim()) $('[name=hasta]').value = etiqueta;
+    else if (!$('[name=hasta]').value.trim()) $('[name=hasta]').value = 'Destino marcado en mapa';
+    if (osmMap) {
+      if (mkDest) mkDest.setLatLng([lt, lg]);
+      else {
+        mkDest = L.marker([lt, lg], { icon: pinIcono('#c53030', 'B'), draggable: true }).addTo(osmMap);
+        mkDest.on('dragend', () => { const p = mkDest.getLatLng(); ponerPin('dest', p.lat, p.lng, '', false); });
+      }
+    }
+  }
+  if (osmMap && !($('#lat').value && $('#destLat').value)) osmMap.setView([lt, lg], Math.max(osmMap.getZoom(), 15));
+  actualizarRuta();
+}
+
 function quitarGps() {
   $('#lat').value = ''; $('#lng').value = '';
   $('#gpsInfo').className = 'hide'; $('#gpsBtn').classList.remove('hide');
+  if (mkOrig && osmMap) { osmMap.removeLayer(mkOrig); mkOrig = null; }
+  actualizarRuta();
 }
+function limpiarMapa() {
+  quitarGps();
+  $('#destLat').value = ''; $('#destLng').value = ''; $('#km').value = '';
+  if (mkDest && osmMap) { osmMap.removeLayer(mkDest); mkDest = null; }
+  $('#osmLimpiar').classList.add('hide');
+  setModo('orig');
+  actualizarRuta();
+}
+$('#osmLimpiar').addEventListener('click', limpiarMapa);
+document.querySelectorAll('[data-q]').forEach(b => b.addEventListener('click', () => {
+  const [lt, lg] = b.dataset.q.split(',');
+  ponerPin(modoPin, lt, lg, b.dataset.n, true);
+}));
+async function buscarLugar() {
+  const q = $('#osmBuscar').value.trim(); if (!q) return;
+  const btn = $('#osmBuscarBtn'); btn.disabled = true; btn.textContent = '…';
+  try {
+    const t = CFG.tarifas || {}, cLat = t.centroLat || 10.1295, cLng = t.centroLng || -67.9510;
+    const vb = `${cLng - 0.15},${cLat + 0.15},${cLng + 0.15},${cLat - 0.15}`;
+    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ve&viewbox=${vb}&q=${encodeURIComponent(q + ', Valencia, Carabobo')}`);
+    const j = await r.json();
+    if (!j.length) { toast('No encontramos ese sitio en el mapa; tócalo directo'); }
+    else { ponerPin(modoPin, j[0].lat, j[0].lon, q, true); }
+  } catch (e) { toast('Error buscando en el mapa'); }
+  btn.disabled = false; btn.textContent = 'Buscar';
+}
+$('#osmBuscarBtn').addEventListener('click', buscarLugar);
+$('#osmBuscar').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); buscarLugar(); } });
+
 $('#gpsBtn').addEventListener('click', () => {
   const info = $('#gpsInfo'), btn = $('#gpsBtn');
   if (!navigator.geolocation) { info.className = 'gps err'; info.textContent = 'Tu teléfono no permite compartir la ubicación desde aquí.'; return; }
   btn.disabled = true; btn.textContent = '⏳ Buscando tu ubicación…';
   navigator.geolocation.getCurrentPosition(p => {
     const lat = p.coords.latitude.toFixed(6), lng = p.coords.longitude.toFixed(6);
-    $('#lat').value = lat; $('#lng').value = lng;
-    if (!$('[name=desde]').value.trim()) $('[name=desde]').value = 'Mi ubicación (ver mapa)';
+    ponerPin('orig', lat, lng, 'Mi ubicación (ver mapa)', true);
     info.className = 'gps';
     info.innerHTML = `✅ Ubicación agregada${p.coords.accuracy ? ` (±${Math.round(p.coords.accuracy)} m)` : ''} · <a href="${mapa(lat, lng)}" target="_blank">Ver en el mapa</a> · <button type="button" id="gpsQuitar">Quitar</button>`;
-    btn.classList.add('hide'); btn.disabled = false; btn.textContent = '📍 Enviar mi ubicación exacta (recomendado)';
+    btn.classList.add('hide'); btn.disabled = false; btn.textContent = '📍 Usar mi ubicación GPS (origen)';
   }, err => {
-    btn.disabled = false; btn.textContent = '📍 Enviar mi ubicación exacta (recomendado)';
+    btn.disabled = false; btn.textContent = '📍 Usar mi ubicación GPS (origen)';
     info.className = 'gps err';
-    info.textContent = err.code === 1 ? 'No diste permiso de ubicación. Actívalo en tu navegador o escribe la dirección con una buena referencia.'
-      : 'No pudimos obtener tu ubicación. Activa el GPS e inténtalo de nuevo, o escribe la dirección.';
+    info.textContent = err.code === 1 ? 'No diste permiso de ubicación. Actívalo en tu navegador o marca tu punto en el mapa.'
+      : 'No pudimos obtener tu ubicación. Marca tu punto en el mapa o escribe la dirección.';
   }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 });
 });
 $('#gpsInfo').addEventListener('click', e => { if (e.target.id === 'gpsQuitar') quitarGps(); });
@@ -395,10 +595,15 @@ function rellenarCliente() {
 }
 
 (async function init() {
+  iniciarMapa();
   try {
     CFG = await call('config');
     $('#nombre').textContent = '🏍️ ' + CFG.nombre; document.title = CFG.nombre + ' · Pide tu moto';
     $('#zona').textContent = CFG.zona + (CFG.tasa && CFG.tasa.tasa ? ' · Tasa BCV hoy: ' + num(CFG.tasa.tasa) + ' Bs/$' : '');
+    if (osmMap && CFG.tarifas && !$('#lat').value && !$('#destLat').value) {
+      osmMap.setView([CFG.tarifas.centroLat || 10.1295, CFG.tarifas.centroLng || -67.9510], 14);
+    }
+    pintarEstimado();
   } catch (e) {}
   rellenarCliente();
   await cargarChoferes();

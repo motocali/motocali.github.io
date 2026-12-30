@@ -5,6 +5,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>App del chofer</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
 :root{--bg:#f3f4f6;--card:#fff;--ink:#16181d;--mute:#626873;--line:#e2e5ea;--brand:#1f2937;--acc:#e85d04;--ok:#1a7f45;--ok-bg:#ddf3e5;--busy:#9a6200;--busy-bg:#fdefd0;--off:#6b7078;--off-bg:#eceef1}
 @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#1a1d23;--ink:#eef0f3;--mute:#a0a6b0;--line:#2c3038;--brand:#0b0d10;--ok:#5fd18f;--ok-bg:#163a26;--busy:#f1b44c;--busy-bg:#3d2f12;--off:#a3a8b0;--off-bg:#2a2c30}}
@@ -127,7 +129,7 @@ input{width:100%;padding:12px;border:1px solid var(--line);border-radius:12px;fo
         <button class="est" data-e="no_disponible"><span class="dot"></span>No disponible</button>
       </div>
       <label>¿Dónde estás ahora? (los clientes lo ven)</label>
-      <div class="row"><input id="zona" maxlength="80" placeholder="Ej: Plaza, entrada del barrio…"><button class="btn sm" id="guardarZona">Guardar</button></div>
+      <div class="row"><input id="zona" maxlength="80" placeholder="Ej: Plaza, entrada del sector…"><button class="btn sm" id="guardarZona">Guardar</button></div>
     </div>
 
     <div class="card">
@@ -168,6 +170,15 @@ input{width:100%;padding:12px;border:1px solid var(--line);border-radius:12px;fo
       <button type="button" class="btn ghost" id="compCerrar" style="flex:1">Cerrar</button>
       <button type="button" class="btn" id="compOk" style="flex:2">✅ Pago recibido</button>
     </div>
+  </div>
+</div>
+<!-- Ver ruta en OpenStreetMap -->
+<div class="modal hide" id="modalMapa" style="align-items:center">
+  <div class="box" style="max-width:520px">
+    <h2>🗺️ Ruta del viaje</h2>
+    <div class="mute" id="mmInfo" style="margin-bottom:8px"></div>
+    <div id="mmCanvas" style="height:300px;border-radius:12px;border:1px solid var(--line)"></div>
+    <button type="button" class="btn ghost block" id="mmCerrar" style="margin-top:10px">Cerrar</button>
   </div>
 </div>
 <div class="toast" id="toast"></div>
@@ -285,15 +296,53 @@ function pintarNums(cal, g) {
     caja(usd(g.hoy.usd), 'Hoy · ' + g.hoy.n + ' carrera' + (g.hoy.n === 1 ? '' : 's')) +
     caja(usd(g.semana.usd), 'Semana · ' + g.semana.n + ' carrera' + (g.semana.n === 1 ? '' : 's'));
 }
-/* ----- 📍 Ubicación del cliente: en el APK abre Google Maps directo ----- */
+/* ----- 📍 Ubicación del cliente: mapa OpenStreetMap + navegación externa ----- */
 function linksMapa(s) {
-  if (!s.lat || !s.lng) return '';
-  const p = s.lat + ',' + s.lng, app = !!window.AndroidApp;
-  const ver = app ? `geo:${p}?q=${p}` : `https://maps.google.com/?q=${p}`;
-  const ir = app ? `google.navigation:q=${p}` : `https://www.google.com/maps/dir/?api=1&destination=${p}`;
-  return `<a class="btn ghost sm" ${app ? '' : 'target="_blank"'} href="${ver}">🗺️ Ver ubicación</a>
-    <a class="btn ghost sm" ${app ? '' : 'target="_blank"'} href="${ir}">🧭 Cómo llegar</a>`;
+  const btns = [];
+  if ((s.lat && s.lng) || (s.destLat && s.destLng)) {
+    btns.push(`<button type="button" class="btn ghost sm" data-ruta="${esc(JSON.stringify({ lat: s.lat, lng: s.lng, destLat: s.destLat, destLng: s.destLng, desde: s.desde, hasta: s.hasta, km: s.km }))}">🗺️ Ver ruta OSM</button>`);
+  }
+  const app = !!window.AndroidApp;
+  if (s.lat && s.lng) {
+    const p = s.lat + ',' + s.lng;
+    const ir = app ? `google.navigation:q=${p}` : `https://www.google.com/maps/dir/?api=1&destination=${p}`;
+    btns.push(`<a class="btn ghost sm" ${app ? '' : 'target="_blank"'} href="${ir}">🧭 Ir al origen</a>`);
+  }
+  if (s.destLat && s.destLng) {
+    const d = s.destLat + ',' + s.destLng;
+    const irD = app ? `google.navigation:q=${d}` : `https://www.google.com/maps/dir/?api=1&destination=${d}`;
+    btns.push(`<a class="btn ghost sm" ${app ? '' : 'target="_blank"'} href="${irD}">🏁 Ir al destino</a>`);
+  }
+  return btns.join(' ');
 }
+let drvMap, drvLyr;
+function abrirMapaRuta(d) {
+  $('#mmInfo').textContent = `${d.desde} → ${d.hasta}` + (d.km ? ` · 📏 ${num(d.km, 1)} km` : '');
+  $('#modalMapa').classList.remove('hide');
+  if (typeof L === 'undefined') return;
+  setTimeout(async () => {
+    if (!drvMap) {
+      drvMap = L.map('mmCanvas');
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(drvMap);
+      drvLyr = L.layerGroup().addTo(drvMap);
+    }
+    drvMap.invalidateSize(); drvLyr.clearLayers();
+    const pts = [], pin = (c, l) => L.divIcon({ className: '', html: `<div style="width:26px;height:26px;border-radius:50%;background:${c};color:#fff;font-weight:800;font-size:12px;display:flex;align-items:center;justify-content:center;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35)">${l}</div>`, iconSize: [26, 26], iconAnchor: [13, 13] });
+    if (d.lat && d.lng) { pts.push([d.lat, d.lng]); L.marker([d.lat, d.lng], { icon: pin('#1a7f45', 'A') }).bindPopup('Origen: ' + d.desde).addTo(drvLyr); }
+    if (d.destLat && d.destLng) { pts.push([d.destLat, d.destLng]); L.marker([d.destLat, d.destLng], { icon: pin('#c53030', 'B') }).bindPopup('Destino: ' + d.hasta).addTo(drvLyr); }
+    if (pts.length === 2) {
+      try {
+        const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${d.lng},${d.lat};${d.destLng},${d.destLat}?overview=full&geometries=geojson`);
+        const j = await r.json();
+        if (j.routes && j.routes[0] && j.routes[0].geometry) {
+          L.polyline(j.routes[0].geometry.coordinates.map(c => [c[1], c[0]]), { color: '#e85d04', weight: 5 }).addTo(drvLyr);
+        } else L.polyline(pts, { color: '#e85d04', weight: 4, dashArray: '6,8' }).addTo(drvLyr);
+      } catch (e) { L.polyline(pts, { color: '#e85d04', weight: 4, dashArray: '6,8' }).addTo(drvLyr); }
+      drvMap.fitBounds(L.latLngBounds(pts), { padding: [35, 35], maxZoom: 16 });
+    } else if (pts.length === 1) drvMap.setView(pts[0], 15);
+  }, 60);
+}
+$('#mmCerrar').addEventListener('click', () => $('#modalMapa').classList.add('hide'));
 function pintarPend(list) {
   const nuevos = list.filter(s => !vistos.has(s.id));
   if (nuevos.length && vistos.size) { try { navigator.vibrate && navigator.vibrate([200, 100, 200]); beep(); } catch (e) {} }
@@ -303,14 +352,15 @@ function pintarPend(list) {
   document.title = (list.length ? '(' + list.length + ') ' : '') + 'App del chofer';
   $('#pend').innerHTML = list.length ? list.map(s => `
     <div class="sol ${s.paraTi ? 'ti' : ''}">
-      <div class="row" style="justify-content:space-between"><b>${TIPO[s.tipo] || s.tipo}</b><span class="mute">${hace(s.fecha)}</span></div>
+      <div class="row" style="justify-content:space-between"><b>${TIPO[s.tipo] || s.tipo}${s.km ? ` · <span class="mute">${num(s.km, 1)} km</span>` : ''}</b><span class="mute">${hace(s.fecha)}</span></div>
       ${s.paraTi ? '<span class="tag">Te eligieron a ti</span>' : ''}
-      <div class="ruta"><span class="mute">Desde${s.lat ? '<span class="gpsTag">📍 con GPS</span>' : ''}</span><b>${esc(s.desde)}</b><span class="mute">Hasta</span><b>${esc(s.hasta)}</b></div>
+      <div class="ruta"><span class="mute">Desde${s.lat ? '<span class="gpsTag">📍 con GPS</span>' : ''}</span><b>${esc(s.desde)}</b><span class="mute">Hasta${s.destLat ? '<span class="gpsTag">🏁 en mapa</span>' : ''}</span><b>${esc(s.hasta)}</b></div>
       ${s.referencia ? `<div class="mute">📝 ${esc(s.referencia)}</div>` : ''}
       <div class="mute">👤 ${esc(s.cliente)} · ${s.metodoPago === 'pagomovil' ? '📱 Pago Móvil' : '💵 Efectivo'}</div>
-      ${s.lat ? `<div class="acts">${linksMapa(s)}</div>` : ''}
-      ${s.ofertaUsd ? `<div class="precio">💰 Ofrece ${usd(s.ofertaUsd)}${tasaHoy() ? ` · ${bs(s.ofertaUsd * tasaHoy())}` : ''}</div>` : '<div class="mute">El cliente no indicó presupuesto</div>'}
-      <div class="acts"><button class="btn" data-acc="aceptar" data-id="${esc(s.id)}" data-ruta="${esc(s.desde + ' → ' + s.hasta)}" data-oferta="${s.ofertaUsd || ''}" data-metodo="${esc(s.metodoPago || 'efectivo')}">Aceptar y poner precio</button></div>
+      ${(s.lat || s.destLat) ? `<div class="acts">${linksMapa(s)}</div>` : ''}
+      ${s.precioSugerido ? `<div class="mute" style="margin-top:4px">💡 Tarifa sugerida: <b>${usd(s.precioSugerido)}</b>${tasaHoy() ? ` · ${bs(s.precioSugerido * tasaHoy())}` : ''}</div>` : ''}
+      ${s.ofertaUsd ? `<div class="precio">💰 Ofrece ${usd(s.ofertaUsd)}${tasaHoy() ? ` · ${bs(s.ofertaUsd * tasaHoy())}` : ''}</div>` : (!s.precioSugerido ? '<div class="mute">El cliente no indicó presupuesto</div>' : '')}
+      <div class="acts"><button class="btn" data-acc="aceptar" data-id="${esc(s.id)}" data-ruta="${esc(s.desde + ' → ' + s.hasta)}" data-oferta="${s.ofertaUsd || ''}" data-sug="${s.precioSugerido || ''}" data-metodo="${esc(s.metodoPago || 'efectivo')}">Aceptar y poner precio</button></div>
     </div>`).join('') : '<div class="empty">No hay solicitudes por ahora.</div>';
 }
 function msgCliente(s) {
@@ -334,7 +384,7 @@ function pintarMias(list) {
       ${s.referencia ? `<div class="mute">📝 ${esc(s.referencia)}</div>` : ''}
       ${s.precioUsd ? `<div class="precio">💵 ${usd(s.precioUsd)}${s.precioBs ? ` · ${bs(s.precioBs)}` : ''}</div>` : ''}
       <div class="mute">${s.metodoPago === 'pagomovil' ? '📱 Paga por Pago Móvil' : '💵 Paga en efectivo'} ${PAGO[s.pagoEstado] || ''}</div>
-      ${s.lat && s.estado === 'aceptada' ? `<div class="acts">${linksMapa(s)}</div>` : ''}
+      ${(s.lat || s.destLat) && s.estado === 'aceptada' ? `<div class="acts">${linksMapa(s)}</div>` : ''}
       ${s.tieneComprobante ? `<div class="acts"><button class="btn ghost sm" data-comp="${esc(s.id)}">🧾 Ver comprobante</button>${s.pagoEstado !== 'confirmado' ? `<button class="btn sm" data-okpago="${esc(s.id)}">✅ Pago recibido</button>` : ''}</div>` : ''}
       <div class="acts">
         <a class="btn wa sm" target="_blank" href="${waLink(s.telefono, msg)}">WhatsApp</a>
@@ -418,6 +468,7 @@ $('#compCerrar').addEventListener('click', () => $('#modalComp').classList.add('
 $('#compOk').addEventListener('click', () => confirmarPago(compId));
 
 document.addEventListener('click', async e => {
+  const mr = e.target.closest('[data-ruta]'); if (mr) { try { abrirMapaRuta(JSON.parse(mr.dataset.ruta)); } catch (err) {} return; }
   const vc = e.target.closest('[data-comp]'); if (vc) { verComprobante(vc.dataset.comp); return; }
   const op = e.target.closest('[data-okpago]'); if (op) { if (confirm('¿Confirmas que te llegó el pago?')) confirmarPago(op.dataset.okpago); return; }
   const b = e.target.closest('[data-acc]'); if (!b) return;
@@ -426,7 +477,7 @@ document.addEventListener('click', async e => {
     if (b.dataset.metodo === 'pagomovil' && !(perfil.pmBanco && perfil.pmCedula && perfil.pmTelefono)) {
       toast('Este cliente paga por Pago Móvil: primero guarda tus datos de Pago Móvil'); $('#fPM').scrollIntoView({ behavior: 'smooth' }); return;
     }
-    abrirPrecio(b.dataset.id, b.dataset.ruta || '', b.dataset.oferta || ''); return;
+    abrirPrecio(b.dataset.id, b.dataset.ruta || '', b.dataset.oferta || '', b.dataset.sug || ''); return;
   }
   if (b.dataset.acc === 'soltar' && !confirm('¿Devolver esta solicitud para que la tome otro chofer?')) return;
   b.disabled = true;
@@ -445,11 +496,15 @@ function pintarTasa() {
   $('#tasaInfo').textContent = t ? `Tasa BCV hoy: ${bs(t)} por $` : 'Tasa BCV no disponible';
   $('#tasaInfo').classList.remove('hide');
 }
-function abrirPrecio(id, ruta, oferta) {
+function abrirPrecio(id, ruta, oferta, sug) {
   aceptandoId = id; $('#mpRuta').textContent = ruta;
-  const o = Number(oferta) || 0;
-  $('#mpOferta').textContent = o ? `💰 El cliente ofrece ${usd(o)}. Puedes aceptarla o cambiar el precio.` : 'El cliente no indicó presupuesto.';
-  $('#mpUsd').value = o ? String(o).replace('.', ',') : ''; convertir();
+  const o = Number(oferta) || 0, sg = Number(sug) || 0;
+  const partes = [];
+  if (o) partes.push(`💰 El cliente ofrece ${usd(o)}.`);
+  if (sg) partes.push(`💡 Sugerido por ruta/hora: ${usd(sg)}.`);
+  $('#mpOferta').textContent = partes.length ? partes.join(' ') + ' Puedes ajustarlo.' : 'El cliente no indicó presupuesto.';
+  const initVal = o || sg;
+  $('#mpUsd').value = initVal ? String(initVal).replace('.', ',') : ''; convertir();
   $('#modalPrecio').classList.remove('hide'); setTimeout(() => $('#mpUsd').focus(), 50);
 }
 function convertir() {
